@@ -21,6 +21,26 @@ def cache_paths(cfg):
     return os.path.join(e["cache_dir"], tag + ".npy"), os.path.join(e["cache_dir"], tag + ".json")
 
 
+def pixel_cache_path(cfg):
+    e = cfg["encoder"]
+    return os.path.join(e["cache_dir"], f"pixels_{e['image_size']}.npy")
+
+
+def cache_pixels(cfg, batch_size, workers):
+    """Resized uint8 images for encoder fine-tuning (decoded once, ~18.5 GB at 224)."""
+    e, d = cfg["encoder"], cfg["data"]
+    records = load_records(d["processed_dir"])
+    s = e["image_size"]
+    out = np.lib.format.open_memmap(pixel_cache_path(cfg), "w+", np.uint8, (len(records), 3, s, s))
+    loader = DataLoader(ImageDataset(records, d["coco_root"], s), batch_size=batch_size, num_workers=workers)
+    for k, (idx, img) in enumerate(loader):
+        out[idx.numpy()] = img.numpy()
+        if k % 50 == 0:
+            print(f"{(k + 1) * batch_size}/{len(records)}", flush=True)
+    out.flush()
+    print("done", out.shape)
+
+
 @torch.no_grad()
 def main(cfg, batch_size, workers):
     torch.backends.cuda.matmul.allow_tf32 = True
@@ -33,13 +53,10 @@ def main(cfg, batch_size, workers):
     out = np.lib.format.open_memmap(feat_path, "w+", np.float16, (len(records), n_tok, enc.dim))
     loader = DataLoader(ImageDataset(records, d["coco_root"], e["image_size"]), batch_size=batch_size,
                         num_workers=workers, pin_memory=True, persistent_workers=False, prefetch_factor=4)
-    mean = torch.tensor(VIT_MEAN, device="cuda").view(1, 3, 1, 1)
-    std = torch.tensor(VIT_STD, device="cuda").view(1, 3, 1, 1)
     t0 = time.time()
     for k, (idx, img) in enumerate(loader):
-        x = (img.cuda(non_blocking=True).float() / 255 - mean) / std
         with torch.autocast("cuda", torch.bfloat16):
-            f = enc(x)
+            f = enc(img.cuda(non_blocking=True))
         out[idx.numpy()] = f.half().cpu().numpy()
         if k % 50 == 0:
             print(f"{(k + 1) * batch_size}/{len(records)}  {time.time() - t0:.0f}s", flush=True)
@@ -55,5 +72,6 @@ if __name__ == "__main__":
     p.add_argument("--config", default="configs/baseline.yaml")
     p.add_argument("--batch-size", type=int, default=512)
     p.add_argument("--workers", type=int, default=18)
+    p.add_argument("--pixels", action="store_true", help="cache resized uint8 images instead of features")
     a = p.parse_args()
-    main(load_config(a.config), a.batch_size, a.workers)
+    (cache_pixels if a.pixels else main)(load_config(a.config), a.batch_size, a.workers)

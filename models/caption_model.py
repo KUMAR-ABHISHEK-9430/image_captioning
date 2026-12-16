@@ -20,14 +20,18 @@ class CaptionModel(nn.Module):
         self.decoder = TransformerDecoder(vocab_size, max_len, d_model, n_layers, n_heads, d_ff,
                                           dropout, pad_id, tie_embeddings)
 
-    def encode(self, x):
-        """(B, 3, H, W) or (B, 197, d_vis) -> visual memory (B, N, d_model)."""
+    def encode(self, x, inv=None):
+        """(B, 3, H, W) or (B, 197, d_vis) -> visual memory (B, N, d_model).
+
+        inv maps each caption to its image row, so each image is encoded once.
+        """
         v = self.encoder(x) if self.encoder is not None else x
+        v = v if inv is None else v[inv]
         v = {"all": v, "patches": v[:, 1:], "cls": v[:, :1]}[self.visual_tokens]
         return self.proj(v.float() if v.dtype == torch.float16 else v)
 
-    def forward(self, x, tokens, need_weights=False):
-        return self.decoder(tokens, self.encode(x), need_weights)
+    def forward(self, x, tokens, inv=None, need_weights=False):
+        return self.decoder(tokens, self.encode(x, inv), need_weights)
 
     @torch.no_grad()
     def generate(self, x, start_id, end_id, max_len):

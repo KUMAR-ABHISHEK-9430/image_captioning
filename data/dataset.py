@@ -44,23 +44,37 @@ def subset_by_images(caps, fraction, seed):
 
 
 class GPUCaptionBatches:
-    """All (feature, caption) pairs resident on GPU; yields shuffled batches with no host I/O.
+    """(image source, caption) pairs resident on GPU; yields batches with no host I/O.
 
-    feats: (N_img, 197, d) fp16 on device, indexed by global image idx.
+    source: (N_img, ...) cached ViT features or uint8 pixels, indexed by global image idx.
+    group_by_image: captions of the same image are contiguous, so a batch holds ~bs/5 images
+    and yields (unique_images, inv, tokens); otherwise (per-caption images, None, tokens).
     """
 
-    def __init__(self, feats, caps, batch_size, shuffle, device):
-        self.feats = feats
+    def __init__(self, source, caps, batch_size, shuffle, device, group_by_image=False):
+        self.src = source
         self.img_idx = caps["img_idx"].to(device)
         self.tokens = caps["tokens"].to(device).long()
-        self.bs, self.shuffle = batch_size, shuffle
+        self.bs, self.shuffle, self.group = batch_size, shuffle, group_by_image
 
     def __len__(self):
         return (len(self.tokens) + self.bs - 1) // self.bs
 
+    def _order(self):
+        n, dev = len(self.tokens), self.tokens.device
+        if not self.shuffle:
+            return torch.arange(n, device=dev)
+        if not self.group:
+            return torch.randperm(n, device=dev)
+        rank = torch.randperm(int(self.img_idx.max()) + 1, device=dev)[self.img_idx]
+        return torch.sort(rank * 8 + torch.randint(0, 8, (n,), device=dev)).indices
+
     def __iter__(self):
-        n = len(self.tokens)
-        order = torch.randperm(n, device=self.tokens.device) if self.shuffle else torch.arange(n, device=self.tokens.device)
-        for s in range(0, n, self.bs):
+        order = self._order()
+        for s in range(0, len(order), self.bs):
             i = order[s : s + self.bs]
-            yield self.feats[self.img_idx[i]], self.tokens[i]
+            if self.group:
+                imgs, inv = torch.unique(self.img_idx[i], return_inverse=True)
+                yield self.src[imgs], inv, self.tokens[i]
+            else:
+                yield self.src[self.img_idx[i]], None, self.tokens[i]

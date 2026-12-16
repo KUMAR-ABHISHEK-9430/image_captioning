@@ -79,3 +79,30 @@ def test_initial_loss_near_uniform():
     t = torch.randint(4, 1000, (8, 12))
     loss = caption_loss(m(torch.randn(8, N, 768) * 0.2, t[:, :-1]), t[:, 1:], 0)
     assert abs(loss.item() - math.log(1000)) < 1.0
+
+
+def test_inverse_index_matches_repeated_images():
+    m = small_model().eval()
+    f = torch.randn(3, N, 768)
+    inv = torch.tensor([0, 0, 1, 2, 2, 2])
+    t = torch.randint(4, V, (6, T))
+    torch.testing.assert_close(m(f, t, inv), m(f[inv], t))
+
+
+def test_unfreeze_last_blocks():
+    import pytest
+
+    pytest.importorskip("transformers")
+    from transformers import ViTConfig, ViTModel
+
+    from models.vision_encoder import ViTEncoder
+
+    enc = ViTEncoder.__new__(ViTEncoder)
+    torch.nn.Module.__init__(enc)
+    enc.vit = ViTModel(ViTConfig(hidden_size=32, num_hidden_layers=4, num_attention_heads=2, intermediate_size=64), add_pooling_layer=False)
+    enc.freeze()
+    enc.unfreeze_last(2)
+    blocks = enc.vit.layers if hasattr(enc.vit, "layers") else enc.vit.encoder.layer
+    trains = [all(p.requires_grad for p in b.parameters()) for b in blocks]
+    assert trains == [False, False, True, True]
+    assert not any(p.requires_grad for p in enc.vit.embeddings.parameters())

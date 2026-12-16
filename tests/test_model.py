@@ -1,0 +1,81 @@
+import torch
+
+from models.attention import MultiHeadAttention
+from models.caption_model import CaptionModel
+from models.projection import VisualProjection
+from models.transformer_decoder import TransformerDecoder
+
+B, T, N, V = 2, 7, 197, 50
+
+
+def small_model(**kw):
+    return CaptionModel(V, max_len=16, d_vis=768, d_model=64, n_layers=2, n_heads=4, d_ff=128, dropout=0.0, **kw)
+
+
+def test_projection_shape():
+    assert VisualProjection(768, 512)(torch.randn(B, N, 768)).shape == (B, N, 512)
+
+
+def test_attention_paths_agree():
+    mha = MultiHeadAttention(64, 4).eval()
+    x, mem = torch.randn(B, T, 64), torch.randn(B, N, 64)
+    for kv, causal in [(None, True), (mem, False)]:
+        fast, _ = mha(x, kv, causal=causal)
+        slow, w = mha(x, kv, causal=causal, need_weights=True)
+        torch.testing.assert_close(fast, slow, atol=1e-5, rtol=1e-4)
+    assert w.shape == (B, 4, T, N)
+    torch.testing.assert_close(w.sum(-1), torch.ones(B, 4, T))
+
+
+def test_causal_mask_blocks_future():
+    dec = TransformerDecoder(V, 16, 64, 2, 4, 128, 0.0).eval()
+    mem = torch.randn(B, N, 64)
+    a = torch.randint(4, V, (B, T))
+    b = a.clone()
+    b[:, 4:] = torch.randint(4, V, (B, T - 4))
+    torch.testing.assert_close(dec(a, mem)[:, :4], dec(b, mem)[:, :4])
+    assert not torch.allclose(dec(a, mem)[:, 4:], dec(b, mem)[:, 4:])
+
+
+def test_self_attention_weights_are_lower_triangular():
+    mha = MultiHeadAttention(64, 4).eval()
+    _, w = mha(torch.randn(B, T, 64), causal=True, need_weights=True)
+    assert torch.all(w.triu(1) == 0)
+
+
+def test_cross_attention_uses_image():
+    m = small_model().eval()
+    tokens = torch.randint(4, V, (B, T))
+    f = torch.randn(B, N, 768)
+    assert not torch.allclose(m(f, tokens), m(f + torch.randn_like(f), tokens))
+
+
+def test_visual_token_modes():
+    f = torch.randn(B, N, 768)
+    assert small_model(visual_tokens="cls").encode(f).shape == (B, 1, 64)
+    assert small_model(visual_tokens="patches").encode(f).shape == (B, 196, 64)
+
+
+def test_gradients_reach_all_params():
+    m = small_model()
+    logits = m(torch.randn(B, N, 768), torch.randint(4, V, (B, T)))
+    logits.sum().backward()
+    missing = [n for n, p in m.named_parameters() if p.grad is None or p.grad.abs().sum() == 0]
+    assert not missing, missing
+
+
+def test_generate_shape():
+    out = small_model().eval().generate(torch.randn(B, N, 768), 1, 2, max_len=5)
+    assert out.shape[0] == B and out.shape[1] <= 5
+
+
+def test_initial_loss_near_uniform():
+    import math
+
+    from training.losses import caption_loss
+
+    torch.manual_seed(0)
+    m = CaptionModel(1000, 16, 768, dropout=0.0).eval()
+    t = torch.randint(4, 1000, (8, 12))
+    loss = caption_loss(m(torch.randn(8, N, 768) * 0.2, t[:, :-1]), t[:, 1:], 0)
+    assert abs(loss.item() - math.log(1000)) < 1.0

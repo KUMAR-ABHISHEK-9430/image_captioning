@@ -1,0 +1,14 @@
+docs_local/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+artifacts/
+cache/
+checkpoints/
+runs/
+*.pt
+*.npy
+*.zip
+__marimo__/
+.venv/

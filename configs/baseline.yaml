@@ -1,0 +1,33 @@
+seed: 42
+data:
+  coco_root: $COCO_ROOT                 # contains train2014/, val2014/
+  karpathy_json: $COCO_ROOT/dataset_coco.json
+  processed_dir: $WORK_DIR/processed
+  min_freq: 5
+  max_len: 20                           # words, excluding START/END
+encoder:
+  name: google/vit-base-patch16-224-in21k
+  image_size: 224
+  layer: -1                             # hidden state used as visual memory
+  freeze: true
+  cache_dir: $WORK_DIR/cache
+model:
+  d_model: 512
+  n_layers: 4
+  n_heads: 8
+  d_ff: 2048
+  dropout: 0.1
+  tie_embeddings: false                 # tied init predicts "repeat input token" (loss 15 vs ln V = 9.2)
+train:
+  batch_size: 256
+  epochs: 20
+  lr: 3.0e-4
+  weight_decay: 0.01
+  warmup_steps: 1000
+  grad_clip: 1.0
+  label_smoothing: 0.0
+  amp_dtype: bfloat16
+  patience: 3
+  out_dir: $WORK_DIR/runs/baseline
+eval:
+  max_gen_len: 22

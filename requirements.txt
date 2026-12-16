@@ -1,0 +1,10 @@
+torch>=2.4
+torchvision>=0.19
+transformers>=4.48
+numpy
+pyyaml
+pillow
+tqdm
+pycocoevalcap
+pytest
+matplotlib

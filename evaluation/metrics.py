@@ -1,4 +1,9 @@
+import os
+
 from data.tokenizer import normalize
+
+# SPICE needs Java <= 14 (Nashorn); scripts/setup_spice.py installs a Java 11 JRE here
+SPICE_JAVA_HOME = os.path.expanduser(os.environ.get("SPICE_JAVA_HOME", "~/.cache/spice-jre11"))
 
 
 def quick_cider(preds: dict, refs: dict) -> float:
@@ -28,7 +33,13 @@ def coco_metrics(preds: dict, refs: dict, spice=True) -> dict:
         scorers.append((Spice(), "SPICE"))
     out = {}
     for scorer, name in scorers:
-        score, _ = scorer.compute_score(gts, res)
+        path = os.environ["PATH"]
+        if name == "SPICE":
+            os.environ["PATH"] = os.path.join(SPICE_JAVA_HOME, "bin") + os.pathsep + path
+        try:
+            score, _ = scorer.compute_score(gts, res)
+        finally:
+            os.environ["PATH"] = path
         if isinstance(name, list):
             out.update(dict(zip(name, score)))
         else:

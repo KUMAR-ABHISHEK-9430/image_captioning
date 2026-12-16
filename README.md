@@ -31,6 +31,7 @@ python scripts/inspect_data.py                     # dataset statistics and leak
 python scripts/extract_features.py                 # frozen ViT features -> fp16 cache
 python scripts/overfit_test.py                     # sanity check: memorize 64 captions
 python -m training.train --config configs/baseline.yaml
+python scripts/setup_spice.py                      # one-time: SPICE jars from Maven Central
 python -m evaluation.generate --run $WORK_DIR/runs/baseline --split val --clip
 python -m pytest tests
 ```

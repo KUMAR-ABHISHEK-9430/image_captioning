@@ -53,6 +53,24 @@ def _(WORK, alt, mo, os, pd, refresh, run_dir, subprocess):
 
 
 @app.cell(hide_code=True)
+def _(WORK, json, mo, os, pd, refresh):
+    refresh
+    _rows = []
+    for _r in sorted(os.listdir(f"{WORK}/runs")) if os.path.isdir(f"{WORK}/runs") else []:
+        _d = f"{WORK}/runs/{_r}"
+        if not os.path.exists(f"{_d}/metrics.jsonl"):
+            continue
+        _m = pd.read_json(f"{_d}/metrics.jsonl", lines=True)
+        _row = {"run": _r, "epochs": len(_m), "best_epoch": int(_m.val_cider_quick.idxmax()) + 1,
+                "quick_CIDEr": round(_m.val_cider_quick.max(), 4), "epoch_s": round(_m.epoch_s.iloc[1:].median(), 1)}
+        if os.path.exists(f"{_d}/metrics_val.json"):
+            _v = json.load(open(f"{_d}/metrics_val.json"))
+            _row.update({k: round(_v[k], 4) for k in ["BLEU-4", "METEOR", "CIDEr", "SPICE", "CLIPScore"] if k in _v})
+        _rows.append(_row)
+    mo.vstack([mo.md("## All runs (val)"), mo.ui.table(pd.DataFrame(_rows), selection=None)])
+
+
+@app.cell(hide_code=True)
 def _(COCO, WORK, json, mo, os, refresh, run_dir):
     refresh
     _s = f"{WORK}/runs/{run_dir.value}/val_samples.json"

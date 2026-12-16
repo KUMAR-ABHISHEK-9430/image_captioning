@@ -8,10 +8,9 @@ import torch
 from data.dataset import load_records
 from data.tokenizer import WordTokenizer
 from evaluation.metrics import clip_score, coco_metrics
-from models.caption_model import CaptionModel
 from training import checkpoint
 from training.config import load_config
-from training.train import load_features
+from training.train import build_model, load_features, load_pixels
 
 
 @torch.no_grad()
@@ -25,12 +24,6 @@ def generate_split(model, tok, feats, idxs, max_len, bs=1000):
     return out
 
 
-def build_model(cfg, vocab_size, d_vis, pad_id):
-    mc = cfg["model"]
-    return CaptionModel(vocab_size, cfg["data"]["max_len"] + 2, d_vis, None, mc["d_model"], mc["n_layers"],
-                        mc["n_heads"], mc["d_ff"], 0.0, pad_id, mc["tie_embeddings"], mc.get("visual_tokens", "all"))
-
-
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--run", required=True)
@@ -42,8 +35,9 @@ def main():
     cfg = load_config(os.path.join(a.run, "config.yaml"))
     tok = WordTokenizer.load(os.path.join(a.run, "vocab.json"))
     recs = [r for r in load_records(cfg["data"]["processed_dir"]) if r["split"] == a.split]
-    feats = load_features(cfg, "cuda", [r["idx"] for r in recs])
-    model = build_model(cfg, len(tok), feats.shape[-1], tok.pad_id).cuda()
+    ids = [r["idx"] for r in recs]
+    feats = load_features(cfg, "cuda", ids) if cfg["encoder"]["freeze"] else load_pixels(cfg, "cuda", ids)
+    model = build_model(cfg, len(tok), tok.pad_id, dropout=0.0).cuda()
     state = checkpoint.load(os.path.join(a.run, a.ckpt), model)
     idxs = torch.arange(len(recs), device="cuda")
     caps = generate_split(model, tok, feats, idxs, cfg["eval"]["max_gen_len"])

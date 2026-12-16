@@ -1,0 +1,5 @@
+# Exp 1 control: same grouped batching as the fine-tuned run, frozen ViT
+inherit: ../configs/baseline.yaml
+train:
+  group_by_image: true
+  out_dir: $WORK_DIR/runs/exp1_frozen

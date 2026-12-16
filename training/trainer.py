@@ -35,33 +35,35 @@ class Trainer:
         t = cfg["train"]
         self.out = t["out_dir"]
         os.makedirs(self.out, exist_ok=True)
-        params = [p for p in model.parameters() if p.requires_grad]
-        decay = [p for p in params if p.ndim >= 2]
-        no_decay = [p for p in params if p.ndim < 2]
-        self.opt = torch.optim.AdamW([{"params": decay, "weight_decay": t["weight_decay"]},
-                                      {"params": no_decay, "weight_decay": 0.0}], lr=t["lr"], fused=True)
+        groups = []
+        for prefix_is_enc, lr in ((False, t["lr"]), (True, t.get("encoder_lr", t["lr"]))):
+            ps = [p for n, p in model.named_parameters() if p.requires_grad and n.startswith("encoder.") == prefix_is_enc]
+            groups += [{"params": [p for p in ps if p.ndim >= 2], "weight_decay": t["weight_decay"], "lr": lr},
+                       {"params": [p for p in ps if p.ndim < 2], "weight_decay": 0.0, "lr": lr}]
+        self.opt = torch.optim.AdamW([g for g in groups if g["params"]], fused=True)
         total = t["epochs"] * len(train_batches)
         self.sched = torch.optim.lr_scheduler.LambdaLR(self.opt, lambda s: warmup_cosine(s, t["warmup_steps"], total))
         self.amp = getattr(torch, t["amp_dtype"])
-        self.step_fn = torch.compile(self._step) if t.get("compile", True) else self._step
+        # grouped batches have a varying number of images -> avoid recompiles
+        self.step_fn = torch.compile(self._step) if t.get("compile", True) and not train_batches.group else self._step
 
-    def _step(self, feats, tokens):
+    def _step(self, x, inv, tokens):
         with torch.autocast("cuda", self.amp):
-            logits = self.m(feats, tokens[:, :-1])
+            logits = self.m(x, tokens[:, :-1], inv)
         return caption_loss(logits, tokens[:, 1:], self.tok.pad_id, self.cfg["train"]["label_smoothing"])
 
     @torch.no_grad()
     def val_loss(self):
         self.m.eval()
         tot, n = 0.0, 0
-        for f, y in self.val_b:
+        for x, inv, y in self.val_b:
             k = (y[:, 1:] != self.tok.pad_id).sum().item()
-            tot += self.step_fn(f, y).item() * k
+            tot += self._step(x, inv, y).item() * k
             n += k
         return tot / n
 
     @torch.no_grad()
-    def val_cider(self, bs=1000):
+    def val_cider(self, bs=500):
         self.m.eval()
         preds = {}
         ids = list(self.val_refs)
@@ -79,8 +81,8 @@ class Trainer:
         for ep in range(t["epochs"]):
             self.m.train()
             t0, run, nb = time.time(), 0.0, 0
-            for f, y in self.train_b:
-                loss = self.step_fn(f, y)
+            for x, inv, y in self.train_b:
+                loss = self.step_fn(x, inv, y)
                 self.opt.zero_grad(set_to_none=True)
                 loss.backward()
                 gn = torch.nn.utils.clip_grad_norm_(self.m.parameters(), t["grad_clip"])

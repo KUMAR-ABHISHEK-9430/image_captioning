@@ -1,0 +1,9 @@
+# Exp 1: last 2 ViT blocks trained at 10x lower lr than the decoder
+inherit: ../configs/baseline.yaml
+encoder:
+  freeze: false
+  unfreeze_last: 2
+train:
+  group_by_image: true
+  encoder_lr: 3.0e-5
+  out_dir: $WORK_DIR/runs/exp1_finetune_last2

@@ -10,6 +10,7 @@ encoder:
   image_size: 224
   layer: -1                             # hidden state used as visual memory
   freeze: true
+  unfreeze_last: 0                      # ViT blocks trained when freeze is false
   cache_dir: $WORK_DIR/cache
 model:
   d_model: 512
@@ -22,6 +23,8 @@ train:
   batch_size: 256
   epochs: 20
   lr: 3.0e-4
+  encoder_lr: 3.0e-5
+  group_by_image: false                 # true: each image's captions share a batch, ViT runs once per image
   weight_decay: 0.01
   warmup_steps: 1000
   grad_clip: 1.0

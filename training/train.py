@@ -11,7 +11,8 @@ import yaml
 from data.dataset import GPUCaptionBatches, load_records, subset_by_images
 from data.tokenizer import WordTokenizer
 from models.caption_model import CaptionModel
-from scripts.extract_features import cache_paths
+from models.vision_encoder import ViTEncoder
+from scripts.extract_features import cache_paths, pixel_cache_path
 from training.config import load_config
 from training.trainer import Trainer, seed_everything
 
@@ -43,6 +44,28 @@ def load_features(cfg, device, idxs=None):
     return feats
 
 
+def load_pixels(cfg, device, idxs=None):
+    """Resized uint8 images (N, 3, S, S) -> GPU; used when the encoder is trained."""
+    arr = np.load(pixel_cache_path(cfg), mmap_mode="r")
+    if idxs is not None:
+        return torch.from_numpy(arr[np.asarray(idxs)]).to(device)
+    out = torch.empty(arr.shape, dtype=torch.uint8, device=device)
+    for s in range(0, len(arr), 8192):
+        out[s : s + 8192] = torch.from_numpy(np.ascontiguousarray(arr[s : s + 8192])).to(device)
+    return out
+
+
+def build_model(cfg, vocab_size, pad_id, dropout=None):
+    e, mc = cfg["encoder"], cfg["model"]
+    enc = None
+    if not e["freeze"]:
+        enc = ViTEncoder(e["name"], e["layer"], freeze=True)
+        enc.unfreeze_last(e["unfreeze_last"])
+    return CaptionModel(vocab_size, cfg["data"]["max_len"] + 2, 768, enc, mc["d_model"], mc["n_layers"], mc["n_heads"],
+                        mc["d_ff"], mc["dropout"] if dropout is None else dropout, pad_id, mc["tie_embeddings"],
+                        mc.get("visual_tokens", "all"))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/baseline.yaml")
@@ -53,29 +76,30 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
     dev = "cuda"
-    d, t, mc = cfg["data"], cfg["train"], cfg["model"]
+    d, t = cfg["data"], cfg["train"]
     os.makedirs(t["out_dir"], exist_ok=True)
     yaml.safe_dump(cfg, open(os.path.join(t["out_dir"], "config.yaml"), "w"))
 
     tok = WordTokenizer.load(os.path.join(d["processed_dir"], "vocab.json"))
     shutil.copy(os.path.join(d["processed_dir"], "vocab.json"), t["out_dir"])
     records = load_records(d["processed_dir"])
-    feats = load_features(cfg, dev)
+    trains_encoder = not cfg["encoder"]["freeze"]
+    source = load_pixels(cfg, dev) if trains_encoder else load_features(cfg, dev)
     train_caps = torch.load(os.path.join(d["processed_dir"], "captions_train.pt"))
     train_caps = subset_by_images(train_caps, t.get("train_fraction", 1.0), cfg["seed"])
     val_caps = torch.load(os.path.join(d["processed_dir"], "captions_val.pt"))
     val_recs = [r for r in records if r["split"] == "val"]
     val_refs = {r["idx"]: r["captions"] for r in val_recs}
-    val_feats = feats[torch.tensor([r["idx"] for r in val_recs], device=dev)]
+    val_src = source[torch.tensor([r["idx"] for r in val_recs], device=dev)]
     print(f"train captions {len(train_caps['tokens'])}, images {train_caps['img_idx'].unique().numel()}, "
-          f"vocab {len(tok)}, features {tuple(feats.shape)}", flush=True)
+          f"vocab {len(tok)}, source {tuple(source.shape)} {source.dtype}", flush=True)
 
-    model = CaptionModel(len(tok), d["max_len"] + 2, feats.shape[-1], None, mc["d_model"], mc["n_layers"],
-                         mc["n_heads"], mc["d_ff"], mc["dropout"], tok.pad_id, mc["tie_embeddings"],
-                         mc.get("visual_tokens", "all")).to(dev)
+    model = build_model(cfg, len(tok), tok.pad_id).to(dev)
     print(f"trainable params {sum(p.numel() for p in model.parameters() if p.requires_grad) / 1e6:.2f}M", flush=True)
-    trainer = Trainer(model, tok, GPUCaptionBatches(feats, train_caps, t["batch_size"], True, dev),
-                      GPUCaptionBatches(feats, val_caps, 1024, False, dev), val_feats, val_refs, cfg)
+    group = t.get("group_by_image", False)
+    trainer = Trainer(model, tok, GPUCaptionBatches(source, train_caps, t["batch_size"], True, dev, group),
+                      GPUCaptionBatches(source, val_caps, 1000 if trains_encoder else 1024, False, dev, group),
+                      val_src, val_refs, cfg)
     trainer.fit()
 
 

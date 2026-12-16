@@ -28,11 +28,14 @@ def parse_sets(items):
     return out
 
 
-def load_features(cfg, device):
+def load_features(cfg, device, idxs=None):
+    """Cached features -> GPU. With idxs, only those rows (in that order)."""
     path, meta = cache_paths(cfg)
     m = json.load(open(meta))
     assert m["model"] == cfg["encoder"]["name"] and m["layer"] == cfg["encoder"]["layer"], "stale feature cache"
     arr = np.load(path, mmap_mode="r")
+    if idxs is not None:
+        return torch.from_numpy(arr[np.asarray(idxs)]).to(device)
     feats = torch.empty(arr.shape, dtype=torch.float16, device=device)
     step = 8192
     for s in range(0, len(arr), step):  # chunked host->device copy, avoids a 37 GB host tensor

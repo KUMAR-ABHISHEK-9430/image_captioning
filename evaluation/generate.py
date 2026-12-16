@@ -41,11 +41,11 @@ def main():
     a = p.parse_args()
     cfg = load_config(os.path.join(a.run, "config.yaml"))
     tok = WordTokenizer.load(os.path.join(a.run, "vocab.json"))
-    feats = load_features(cfg, "cuda")
+    recs = [r for r in load_records(cfg["data"]["processed_dir"]) if r["split"] == a.split]
+    feats = load_features(cfg, "cuda", [r["idx"] for r in recs])
     model = build_model(cfg, len(tok), feats.shape[-1], tok.pad_id).cuda()
     state = checkpoint.load(os.path.join(a.run, a.ckpt), model)
-    recs = [r for r in load_records(cfg["data"]["processed_dir"]) if r["split"] == a.split]
-    idxs = torch.tensor([r["idx"] for r in recs], device="cuda")
+    idxs = torch.arange(len(recs), device="cuda")
     caps = generate_split(model, tok, feats, idxs, cfg["eval"]["max_gen_len"])
     preds = {r["cocoid"]: c for r, c in zip(recs, caps)}
     refs = {r["cocoid"]: r["captions"] for r in recs}

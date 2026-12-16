@@ -1,0 +1,80 @@
+"""python -m training.train --config configs/baseline.yaml [--set train.epochs=1 ...]"""
+import argparse
+import json
+import os
+import shutil
+
+import numpy as np
+import torch
+import yaml
+
+from data.dataset import GPUCaptionBatches, load_records, subset_by_images
+from data.tokenizer import WordTokenizer
+from models.caption_model import CaptionModel
+from scripts.extract_features import cache_paths
+from training.config import load_config
+from training.trainer import Trainer, seed_everything
+
+
+def parse_sets(items):
+    out = {}
+    for it in items or []:
+        key, val = it.split("=", 1)
+        d = out
+        *path, last = key.split(".")
+        for k in path:
+            d = d.setdefault(k, {})
+        d[last] = yaml.safe_load(val)
+    return out
+
+
+def load_features(cfg, device):
+    path, meta = cache_paths(cfg)
+    m = json.load(open(meta))
+    assert m["model"] == cfg["encoder"]["name"] and m["layer"] == cfg["encoder"]["layer"], "stale feature cache"
+    arr = np.load(path, mmap_mode="r")
+    feats = torch.empty(arr.shape, dtype=torch.float16, device=device)
+    step = 8192
+    for s in range(0, len(arr), step):  # chunked host->device copy, avoids a 37 GB host tensor
+        feats[s : s + step] = torch.from_numpy(np.ascontiguousarray(arr[s : s + step])).to(device)
+    return feats
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--config", default="configs/baseline.yaml")
+    p.add_argument("--set", nargs="*")
+    a = p.parse_args()
+    cfg = load_config(a.config, parse_sets(a.set))
+    seed_everything(cfg["seed"])
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+    dev = "cuda"
+    d, t, mc = cfg["data"], cfg["train"], cfg["model"]
+    os.makedirs(t["out_dir"], exist_ok=True)
+    yaml.safe_dump(cfg, open(os.path.join(t["out_dir"], "config.yaml"), "w"))
+
+    tok = WordTokenizer.load(os.path.join(d["processed_dir"], "vocab.json"))
+    shutil.copy(os.path.join(d["processed_dir"], "vocab.json"), t["out_dir"])
+    records = load_records(d["processed_dir"])
+    feats = load_features(cfg, dev)
+    train_caps = torch.load(os.path.join(d["processed_dir"], "captions_train.pt"))
+    train_caps = subset_by_images(train_caps, t.get("train_fraction", 1.0), cfg["seed"])
+    val_caps = torch.load(os.path.join(d["processed_dir"], "captions_val.pt"))
+    val_recs = [r for r in records if r["split"] == "val"]
+    val_refs = {r["idx"]: r["captions"] for r in val_recs}
+    val_feats = feats[torch.tensor([r["idx"] for r in val_recs], device=dev)]
+    print(f"train captions {len(train_caps['tokens'])}, images {train_caps['img_idx'].unique().numel()}, "
+          f"vocab {len(tok)}, features {tuple(feats.shape)}", flush=True)
+
+    model = CaptionModel(len(tok), d["max_len"] + 2, feats.shape[-1], None, mc["d_model"], mc["n_layers"],
+                         mc["n_heads"], mc["d_ff"], mc["dropout"], tok.pad_id, mc["tie_embeddings"],
+                         mc.get("visual_tokens", "all")).to(dev)
+    print(f"trainable params {sum(p.numel() for p in model.parameters() if p.requires_grad) / 1e6:.2f}M", flush=True)
+    trainer = Trainer(model, tok, GPUCaptionBatches(feats, train_caps, t["batch_size"], True, dev),
+                      GPUCaptionBatches(feats, val_caps, 1024, False, dev), val_feats, val_refs, cfg)
+    trainer.fit()
+
+
+if __name__ == "__main__":
+    main()

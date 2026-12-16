@@ -1,0 +1,5 @@
+inherit: ../configs/baseline.yaml
+model:
+  visual_tokens: cls
+train:
+  out_dir: $WORK_DIR/runs/visual_tokens_cls

@@ -55,15 +55,16 @@ def load_pixels(cfg, device, idxs=None):
     return out
 
 
-def build_model(cfg, vocab_size, pad_id, dropout=None):
+def build_model(cfg, vocab_size, pad_id, d_vis=768, dropout=None):
     e, mc = cfg["encoder"], cfg["model"]
     enc = None
     if not e["freeze"]:
         enc = ViTEncoder(e["name"], e["layer"], freeze=True)
         enc.unfreeze_last(e["unfreeze_last"])
-    return CaptionModel(vocab_size, cfg["data"]["max_len"] + 2, 768, enc, mc["d_model"], mc["n_layers"], mc["n_heads"],
-                        mc["d_ff"], mc["dropout"] if dropout is None else dropout, pad_id, mc["tie_embeddings"],
-                        mc.get("visual_tokens", "all"))
+    return CaptionModel(vocab_size, cfg["data"]["max_len"] + 2, d_vis, enc, mc["d_model"], mc["n_layers"],
+                        mc["n_heads"], mc["d_ff"], mc["dropout"] if dropout is None else dropout, pad_id,
+                        mc["tie_embeddings"], mc.get("visual_tokens", "all"), mc.get("decoder", "transformer"),
+                        mc.get("pos_encoding", "learned"))
 
 
 def main():
@@ -94,7 +95,8 @@ def main():
     print(f"train captions {len(train_caps['tokens'])}, images {train_caps['img_idx'].unique().numel()}, "
           f"vocab {len(tok)}, source {tuple(source.shape)} {source.dtype}", flush=True)
 
-    model = build_model(cfg, len(tok), tok.pad_id).to(dev)
+    d_vis = 768 if trains_encoder else source.shape[-1]
+    model = build_model(cfg, len(tok), tok.pad_id, d_vis).to(dev)
     print(f"trainable params {sum(p.numel() for p in model.parameters() if p.requires_grad) / 1e6:.2f}M", flush=True)
     group = t.get("group_by_image", False)
     trainer = Trainer(model, tok, GPUCaptionBatches(source, train_caps, t["batch_size"], True, dev, group),

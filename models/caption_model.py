@@ -1,6 +1,7 @@
 import torch
 from torch import nn
 
+from models.lstm_decoder import LSTMDecoder
 from models.projection import VisualProjection
 from models.transformer_decoder import TransformerDecoder
 
@@ -12,13 +13,17 @@ class CaptionModel(nn.Module):
     """
 
     def __init__(self, vocab_size, max_len, d_vis=768, encoder=None, d_model=512, n_layers=4,
-                 n_heads=8, d_ff=2048, dropout=0.1, pad_id=0, tie_embeddings=False, visual_tokens="all"):
+                 n_heads=8, d_ff=2048, dropout=0.1, pad_id=0, tie_embeddings=False, visual_tokens="all",
+                 decoder="transformer", pos_encoding="learned"):
         super().__init__()
         self.encoder = encoder
         self.visual_tokens = visual_tokens
         self.proj = VisualProjection(d_vis, d_model, dropout)
-        self.decoder = TransformerDecoder(vocab_size, max_len, d_model, n_layers, n_heads, d_ff,
-                                          dropout, pad_id, tie_embeddings)
+        if decoder == "lstm":
+            self.decoder = LSTMDecoder(vocab_size, d_model, dropout, pad_id)
+        else:
+            self.decoder = TransformerDecoder(vocab_size, max_len, d_model, n_layers, n_heads, d_ff,
+                                              dropout, pad_id, tie_embeddings, pos_encoding)
 
     def encode(self, x, inv=None):
         """(B, 3, H, W) or (B, 197, d_vis) -> visual memory (B, N, d_model).

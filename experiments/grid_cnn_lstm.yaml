@@ -1,0 +1,10 @@
+# Exp 2 grid: cnn encoder + lstm decoder (frozen, cached features)
+inherit: ../configs/baseline.yaml
+encoder:
+  name: resnet50
+model:
+  decoder: lstm
+  dropout: 0.3
+train:
+  compile: false
+  out_dir: $WORK_DIR/runs/grid_cnn_lstm

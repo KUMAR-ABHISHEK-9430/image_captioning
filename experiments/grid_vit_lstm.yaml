@@ -1,0 +1,8 @@
+# Exp 2 grid: vit encoder + lstm decoder (frozen, cached features)
+inherit: ../configs/baseline.yaml
+model:
+  decoder: lstm
+  dropout: 0.3
+train:
+  compile: false
+  out_dir: $WORK_DIR/runs/grid_vit_lstm

@@ -11,8 +11,16 @@ from torch.utils.data import DataLoader
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.dataset import ImageDataset, load_records  # noqa: E402
-from models.vision_encoder import VIT_MEAN, VIT_STD, ViTEncoder  # noqa: E402
+from models.vision_encoder import ViTEncoder  # noqa: E402
 from training.config import load_config  # noqa: E402
+
+
+def build_encoder(e):
+    if e["name"].startswith("resnet"):
+        from models.cnn_encoder import ResNetEncoder
+
+        return ResNetEncoder()
+    return ViTEncoder(e["name"], e["layer"])
 
 
 def cache_paths(cfg):
@@ -48,8 +56,9 @@ def main(cfg, batch_size, workers):
     os.makedirs(e["cache_dir"], exist_ok=True)
     feat_path, meta_path = cache_paths(cfg)
     records = load_records(d["processed_dir"])
-    enc = ViTEncoder(e["name"], e["layer"]).cuda()
-    n_tok = (e["image_size"] // 16) ** 2 + 1
+    enc = build_encoder(e).cuda().eval()
+    with torch.autocast("cuda", torch.bfloat16):
+        n_tok = enc(torch.zeros(1, 3, e["image_size"], e["image_size"], dtype=torch.uint8, device="cuda")).shape[1]
     out = np.lib.format.open_memmap(feat_path, "w+", np.float16, (len(records), n_tok, enc.dim))
     loader = DataLoader(ImageDataset(records, d["coco_root"], e["image_size"]), batch_size=batch_size,
                         num_workers=workers, pin_memory=True, persistent_workers=False, prefetch_factor=4)
@@ -62,7 +71,7 @@ def main(cfg, batch_size, workers):
             print(f"{(k + 1) * batch_size}/{len(records)}  {time.time() - t0:.0f}s", flush=True)
     out.flush()
     meta = {"model": e["name"], "layer": e["layer"], "image_size": e["image_size"], "resize": "squash_bicubic_draft",
-            "normalize": [VIT_MEAN, VIT_STD], "amp": "bf16", "shape": list(out.shape), "n_images": len(records)}
+            "normalize": [enc.mean.flatten().tolist(), enc.std.flatten().tolist()], "amp": "bf16", "shape": list(out.shape), "n_images": len(records)}
     json.dump(meta, open(meta_path, "w"), indent=1)
     print("done", out.shape, f"{time.time() - t0:.0f}s")
 

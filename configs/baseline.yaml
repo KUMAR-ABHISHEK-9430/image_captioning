@@ -13,6 +13,8 @@ encoder:
   unfreeze_last: 0                      # ViT blocks trained when freeze is false
   cache_dir: $WORK_DIR/cache
 model:
+  decoder: transformer                  # transformer | lstm
+  pos_encoding: learned                 # learned | rope (text self-attention only)
   d_model: 512
   n_layers: 4
   n_heads: 8

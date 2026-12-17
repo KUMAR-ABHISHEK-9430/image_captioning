@@ -37,7 +37,8 @@ def main():
     recs = [r for r in load_records(cfg["data"]["processed_dir"]) if r["split"] == a.split]
     ids = [r["idx"] for r in recs]
     feats = load_features(cfg, "cuda", ids) if cfg["encoder"]["freeze"] else load_pixels(cfg, "cuda", ids)
-    model = build_model(cfg, len(tok), tok.pad_id, dropout=0.0).cuda()
+    d_vis = feats.shape[-1] if cfg["encoder"]["freeze"] else 768
+    model = build_model(cfg, len(tok), tok.pad_id, d_vis, dropout=0.0).cuda()
     state = checkpoint.load(os.path.join(a.run, a.ckpt), model)
     idxs = torch.arange(len(recs), device="cuda")
     caps = generate_split(model, tok, feats, idxs, cfg["eval"]["max_gen_len"])

@@ -37,5 +37,6 @@ class ViTEncoder(nn.Module):
             pixels = (pixels.float() / 255 - self.mean) / self.std
         if self.layer == -1:
             return self.vit(pixel_values=pixels).last_hidden_state
-        # intermediate blocks are pre-LayerNorm; caller decides how to normalize
-        return self.vit(pixel_values=pixels, output_hidden_states=True).hidden_states[self.layer]
+        # intermediate blocks skip the final LayerNorm; normalize without affine params for comparable scale
+        h = self.vit(pixel_values=pixels, output_hidden_states=True).hidden_states[self.layer]
+        return torch.nn.functional.layer_norm(h, h.shape[-1:])

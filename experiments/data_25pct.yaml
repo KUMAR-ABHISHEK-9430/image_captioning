@@ -1,0 +1,5 @@
+# Exp 4: train on 25% of training images (all their captions); val/test unchanged
+inherit: ../configs/baseline.yaml
+train:
+  train_fraction: 0.25
+  out_dir: $WORK_DIR/runs/data_25pct

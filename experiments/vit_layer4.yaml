@@ -1,0 +1,6 @@
+# Exp 3b: ViT block 4 output (of 12) as visual memory
+inherit: ../configs/baseline.yaml
+encoder:
+  layer: 4
+train:
+  out_dir: $WORK_DIR/runs/vit_layer4

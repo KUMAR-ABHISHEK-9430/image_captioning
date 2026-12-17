@@ -26,6 +26,7 @@ export WORK_DIR=/path/to/work         # processed data, feature cache, runs
 ## Pipeline
 
 ```bash
+bash scripts/bootstrap.sh                          # fresh machine: download COCO, preprocess, build caches
 python -m data.preprocessing                       # vocab + caption tensors (drops train/test duplicate images)
 python scripts/inspect_data.py                     # dataset statistics and leakage report
 python scripts/extract_features.py                 # frozen ViT features -> fp16 cache

@@ -1,0 +1,6 @@
+# Positional encoding ablation: RoPE in decoder self-attention instead of learned absolute positions
+inherit: ../configs/baseline.yaml
+model:
+  pos_encoding: rope
+train:
+  out_dir: $WORK_DIR/runs/rope

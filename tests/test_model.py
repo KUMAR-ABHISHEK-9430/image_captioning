@@ -106,3 +106,46 @@ def test_unfreeze_last_blocks():
     trains = [all(p.requires_grad for p in b.parameters()) for b in blocks]
     assert trains == [False, False, True, True]
     assert not any(p.requires_grad for p in enc.vit.embeddings.parameters())
+
+
+def test_lstm_decoder_shapes_and_attention():
+    m = small_model(decoder="lstm").eval()
+    f, t = torch.randn(B, N, 768), torch.randint(4, V, (B, T))
+    logits, w = m(f, t, need_weights=True)
+    assert logits.shape == (B, T, V) and w[0].shape == (B, 1, T, N)
+    torch.testing.assert_close(w[0].sum(-1), torch.ones(B, 1, T))
+
+
+def test_lstm_is_causal():
+    m = small_model(decoder="lstm").eval()
+    f = torch.randn(B, N, 768)
+    a = torch.randint(4, V, (B, T))
+    b = a.clone()
+    b[:, 4:] = torch.randint(4, V, (B, T - 4))
+    torch.testing.assert_close(m(f, a)[:, :4], m(f, b)[:, :4])
+
+
+def test_rope_scores_depend_only_on_relative_position():
+    from models.attention import apply_rope, rope_cache
+
+    q, k = torch.randn(1, 1, 1, 16), torch.randn(1, 1, 1, 16)
+    cos, sin = rope_cache(12, 16, "cpu")
+
+    def score(m, n):
+        return (apply_rope(q, cos[m : m + 1], sin[m : m + 1]) * apply_rope(k, cos[n : n + 1], sin[n : n + 1])).sum()
+
+    torch.testing.assert_close(score(5, 2), score(9, 6))
+    assert not torch.allclose(score(5, 2), score(5, 4))
+
+
+def test_rope_decoder_causal_and_paths_agree():
+    dec = TransformerDecoder(V, 16, 64, 2, 4, 128, 0.0, pos_encoding="rope").eval()
+    assert dec.pos is None
+    mem = torch.randn(B, N, 64)
+    a = torch.randint(4, V, (B, T))
+    b = a.clone()
+    b[:, 4:] = torch.randint(4, V, (B, T - 4))
+    torch.testing.assert_close(dec(a, mem)[:, :4], dec(b, mem)[:, :4])
+    mha = MultiHeadAttention(64, 4, rope=True).eval()
+    x = torch.randn(B, T, 64)
+    torch.testing.assert_close(mha(x, causal=True)[0], mha(x, causal=True, need_weights=True)[0], atol=1e-5, rtol=1e-4)

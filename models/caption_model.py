@@ -53,3 +53,34 @@ class CaptionModel(nn.Module):
             if done.all():
                 break
         return seq[:, 1:]
+
+    @torch.no_grad()
+    def beam_search(self, x, start_id, end_id, max_len, beam=3, length_penalty=0.0):
+        """Beam search per image -> (B, <=max_len) best sequences without START.
+
+        Score = sum log p / len^length_penalty; finished beams keep their score.
+        """
+        memory = self.encode(x)
+        b, n, d = memory.shape
+        mem = memory.repeat_interleave(beam, 0)
+        seq = torch.full((b * beam, 1), start_id, dtype=torch.long, device=memory.device)
+        score = torch.zeros(b, beam, device=memory.device)
+        score[:, 1:] = float("-inf")  # all beams start identical; keep one
+        done = torch.zeros(b * beam, dtype=torch.bool, device=memory.device)
+        for _ in range(max_len):
+            logp = self.decoder(seq, mem)[:, -1].float().log_softmax(-1)
+            v = logp.shape[-1]
+            logp[done] = float("-inf")
+            logp[done, end_id] = 0.0  # finished beams only extend with END at no cost
+            cand = (score.view(-1, 1) + logp).view(b, beam * v)
+            score, idx = cand.topk(beam, -1)
+            src = (idx // v) + torch.arange(b, device=idx.device)[:, None] * beam
+            tok = (idx % v).view(-1)
+            seq = torch.cat([seq[src.view(-1)], tok[:, None]], 1)
+            done = done[src.view(-1)] | (tok == end_id)
+            if done.all():
+                break
+        lengths = ((seq[:, 1:] != end_id).cumsum(1) == torch.arange(1, seq.shape[1], device=seq.device)).sum(1)
+        final = score.view(-1) / (lengths.clamp(min=1).float() ** length_penalty)
+        best = final.view(b, beam).argmax(-1) + torch.arange(b, device=seq.device) * beam
+        return seq[best, 1:]

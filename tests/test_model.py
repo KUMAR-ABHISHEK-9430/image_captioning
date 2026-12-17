@@ -149,3 +149,24 @@ def test_rope_decoder_causal_and_paths_agree():
     mha = MultiHeadAttention(64, 4, rope=True).eval()
     x = torch.randn(B, T, 64)
     torch.testing.assert_close(mha(x, causal=True)[0], mha(x, causal=True, need_weights=True)[0], atol=1e-5, rtol=1e-4)
+
+
+def test_beam_one_equals_greedy_and_beam_not_worse():
+    torch.manual_seed(0)
+    m = small_model().eval()
+    f = torch.randn(3, N, 768)
+    g = m.generate(f, 1, 2, max_len=6)
+    b1 = m.beam_search(f, 1, 2, max_len=6, beam=1)
+    for x, y in zip(g, b1):
+        n = min(len(x), len(y))
+        assert torch.equal(x[:n], y[:n])
+
+    def logp(seq):
+        full = torch.cat([torch.ones(len(seq), 1, dtype=torch.long), seq], 1)
+        lp = m(f, full[:, :-1]).log_softmax(-1).gather(-1, full[:, 1:, None]).squeeze(-1)
+        mask = torch.cat([torch.ones(len(seq), 1, dtype=torch.bool), (full[:, 1:-1] != 2).cumprod(1).bool()], 1)
+        return (lp * mask).sum(1)
+
+    b4 = m.beam_search(f, 1, 2, max_len=6, beam=4)
+    n = min(g.shape[1], b4.shape[1])
+    assert torch.all(logp(b4[:, :n]) >= logp(g[:, :n]) - 1e-4)
